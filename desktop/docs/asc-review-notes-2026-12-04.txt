@@ -1,0 +1,56 @@
+Response to the 2026-12-02 review of TeamClaw Desktop 0.1.4 (build 20261112020706).
+
+1) Guideline 2.5.1 - non-public API symbols
+
+Both reported files belonged to @trycua/cua-driver-darwin-arm64, an optional
+computer-use driver declared by the embedded OpenClaw runtime. Nothing in
+TeamClaw references it, and a sandboxed App Store build cannot use a
+screen-control driver. The DMG build already pruned it; the App Store build
+staged the runtime with a different script that had no prune - which is
+exactly why both copies shipped.
+
+This build fixes the cause and adds a gate:
+- the App Store stager now deletes every cua-driver-darwin-* directory
+  (App Store builds only; the DMG build keeps the optional driver);
+- scripts/mas-audit.mjs runs on the PACKED .app after packaging and fails the
+  build if either symbol, or any cua-driver-darwin-* path, is present;
+- verified on this build: 0 cua-driver-darwin-* paths and 0 occurrences of
+  either symbol across every binary in the bundle;
+- Electron is updated to the current 45.x release.
+
+2) Guideline 2.4.5(viii) - app does not run on macOS 27.2.1
+
+We could not reproduce a launch failure. This build starts, renders its
+window and completes first-run setup on macOS 27.2.1 (arm64), including with
+an empty application-support directory, and no crash report is produced.
+
+A reviewer on a clean machine can reach a running UI without any credentials:
+1. Launch the app - the "Let's get started" wizard opens.
+2. Team -> keep the default -> Next.
+3. Run mode -> choose "Connect to an existing controller".
+4. URL -> http://127.0.0.1:9527 -> Connect. The main window opens with the
+   team board, task board and controller tabs, plus the Diagnostics button.
+
+Exercising the agent pipeline additionally needs a model provider key, and
+that is by design: TeamClaw drives AI coding agents on the user's own machine,
+so it will not dispatch work without a provider - the same way an IDE will not
+build without a toolchain. The wizard states this gate explicitly ("An API Key
+is required"), links to every supported provider, and pre-fills provider and
+model:
+1. Run mode -> "Private local instance (recommended)" -> Next.
+2. Model service -> paste a provider API key (zai / anthropic / openai /
+   openrouter / deepseek / google) -> Install.
+3. The wizard unpacks the bundled runtime and starts the local gateway; the
+   window then shows "Connected to http://127.0.0.1:<port>".
+
+If a provider key is needed to complete this review, reply through Resolution
+Center and we will send a temporary one the same day.
+
+If the app still fails on your device, a crash log or a screenshot of the
+error lets us fix the exact environment difference. Startup diagnostics are
+written to ~/Library/Application Support/teamclaw-desktop/ and the in-app
+Diagnostics button copies them to the clipboard.
+
+Local loopback note (unchanged): the bundled gateway binds 127.0.0.1 only and
+accepts no external inbound connections; com.apple.security.network.server is
+required to open that listener, not to accept remote clients.
