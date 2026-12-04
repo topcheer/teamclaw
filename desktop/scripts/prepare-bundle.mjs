@@ -138,6 +138,37 @@ for (const pb of prebuildRoots) {
 }
 console.log(`[prepare-bundle] pruned ${prunedDirs} foreign-platform dirs (target ${tc}-${arch})`);
 
+// #mas-private-api (App Review 2026-12-02, submission 0.1.4): the darwin
+// computer-use driver @trycua/cua-driver-darwin-* ships
+// libcua_driver_sdk.dylib, whose ONLY private-API symbols are
+// __AXUIElementCreateWithRemoteToken and __AXUIElementGetWindow. The MAS lane
+// packages from THIS stager (release-mas.yml / deploy-mas.yml call
+// `node scripts/prepare-bundle.mjs`), so the prune that landed in
+// prepare-bundled.mjs never ran for App Store builds - the reviewer found the
+// dylib twice (top-level and nested under the teamclaw plugin). Screen-control
+// drivers are unusable in a sandboxed MAS app anyway.
+// Kept to MAS builds on purpose: the DMG/notarized lane signs and ships the
+// full runtime, and the driver is a legitimate optional openclaw feature there.
+// TC_MAS=1 is set by both MAS workflows; the audit in scripts/mas-audit.sh
+// fails the build if the symbol ever comes back.
+if (process.env.TC_MAS === "1") {
+  let cuaPruned = 0;
+  const pruneCuaDarwin = (dir) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const p = path.join(dir, e.name);
+      if (/^cua-driver-darwin-/.test(e.name)) { rmSync(p, { recursive: true, force: true }); cuaPruned += 1; continue; }
+      pruneCuaDarwin(p);
+    }
+  };
+  pruneCuaDarwin(path.join(out, "runtime"));
+  console.log(`[prepare-bundle] MAS build: pruned ${cuaPruned} cua-driver-darwin-* dir(s) (App Review private-API fix)`);
+} else {
+  console.log("[prepare-bundle] non-MAS build: keeping optional darwin computer-use driver");
+}
+
 // Materialize symlinks across the whole runtime tree. In-tree links become
 // real files; dangling .bin links are rebuilt via the npm bin convention.
 let fixed = 0, rebuilt = 0, dropped = 0;

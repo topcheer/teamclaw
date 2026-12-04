@@ -1,0 +1,66 @@
+TeamClaw Desktop - App Review Response Notes
+
+- Submission: 2c0a913f-cf5b-43dd-aece-7a96126e186a
+- Version reviewed: 0.1.4 (build 20261112020706)
+- Reviewed 2026-12-02 on macOS 27.2.1
+- Response prepared 2026-12-02
+
+1) Guideline 2.5.1 - non-public API symbols
+Symbols reported:
+  __AXUIElementCreateWithRemoteToken
+  __AXUIElementGetWindow
+Files reported:
+  Contents/Resources/bin/runtime/node_modules/@trycua/cua-driver-darwin-arm64/libcua_driver_sdk.dylib
+  Contents/Resources/bin/runtime/node_modules/@teamclaws/teamclaw/node_modules/@trycua/cua-driver-darwin-arm64/libcua_driver_sdk.dylib
+
+Root cause: both files belong to @trycua/cua-driver-darwin-arm64, an OPTIONAL
+computer-use driver declared by the embedded OpenClaw host runtime. Nothing in
+TeamClaw's own code references it, and a sandboxed App Store build cannot use
+a screen-control driver anyway.
+
+Why it was still there: an earlier fix pruned the darwin variants in the
+local/DMG packaging script, but the Mac App Store lane stages its runtime
+through a different script (prepare-bundle.mjs) which had no such prune. The
+two copies above are exactly what that gap produced.
+
+Fix in this build:
+  - prepare-bundle.mjs now prunes cua-driver-darwin-* recursively when built
+    for the App Store (TC_MAS=1, set by the MAS build job only), so the DMG
+    build keeps the optional driver intact while the MAS build cannot contain
+    it.
+  - A new packaging audit (desktop/scripts/mas-audit.mjs) runs on the PACKED
+    .app after electron-builder and fails the build if either symbol or any
+    cua-driver-darwin-* path is present, so this cannot regress silently.
+  - Verified on the staged MAS runtime: 0 darwin cua-driver directories and 0
+    occurrences of either symbol across every dylib/node binary in the tree.
+  - Electron was updated to the current 45.x release as instructed.
+
+2) Guideline 2.4.5(viii) - app does not run on macOS 27.2.1
+We could not reproduce a launch failure: the same signed build starts and
+renders its window on macOS 27.2.1 (arm64), including a first launch with an
+empty application-support directory (the reviewer's situation). No crash
+report is produced.
+
+The one step a reviewer on a clean machine cannot complete is the setup
+wizard's model-service step: TeamClaw drives AI agents and therefore requires
+an LLM API key before the private local instance can start. That gate is by
+design and is shown in-app ("An API Key is required").
+
+To let review reach a fully working state we have added a demo key to the App
+Review Information for this submission. Steps:
+  1. Launch the app; the "Let's get started" wizard opens.
+  2. Team -> keep the default template -> Next.
+  3. How to run -> "Private local instance (recommended)" -> Next.
+  4. Model service -> paste the demo API key from App Review Information
+     (provider and model are prefilled) -> Install.
+  5. The wizard extracts the bundled runtime and starts the local gateway; the
+     main window then shows "Connected to http://127.0.0.1:<port>".
+
+If the app still fails to launch on your device, a crash log or a screenshot of
+the error would let us fix the exact environment difference; the app writes
+startup diagnostics under ~/Library/Application Support/teamclaw-desktop/ and
+the Diagnostics button in the app copies them to the clipboard.
+
+Local loopback note (unchanged): the app starts a gateway that listens on
+127.0.0.1 only; com.apple.security.network.server is required for that listener
+and no external inbound connection is accepted.
