@@ -28,6 +28,11 @@ on:
         description: "Submit for App Review after upload (false = build + upload only)"
         required: false
         default: "true"
+      runner:
+        description: "Hosted macOS runner label (default macos-15; e.g. macos-latest-xlarge when the standard pools are capacity constrained)"
+        type: string
+        required: false
+        default: "macos-15"
 
 concurrency:
   group: release-mas-${{ github.ref }}
@@ -44,8 +49,10 @@ jobs:
     # multiple attempts", 2026-12-04). Build the SAME arm64 package from the large
     # Intel pool instead: the Stage step cross-stages the runtime via TC_CPU and
     # electron-builder targets --arm64 explicitly (native deps ship as prebuilt
-    # per-arch packages, so no cross compilation is involved).
-    runs-on: macos-15
+    # per-arch packages, so no cross compilation is involved). The `runner`
+    # dispatch input overrides the label (an arm64 label also works: the Stage
+    # step then cross-stages for the host arch, i.e. not at all).
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 180
     env:
       APPLE_MAC_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12_B64 }}
