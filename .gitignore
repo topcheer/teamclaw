@@ -36,3 +36,6 @@ desktop/dist
 /firebase-debug.log
 /*.tgz
 src/*.tgz
+
+# MAS provisioning profile is fetched per machine (ASC); never commit it
+desktop/build/embedded.provisionprofile
