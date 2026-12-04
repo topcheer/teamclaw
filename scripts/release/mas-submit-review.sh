@@ -120,7 +120,11 @@ for i in $(seq 1 "$((MAX_WAIT*2))"); do
   # Poll keyed on the BUILD number (CFBundleVersion) when given - the short
   # version alone can match a stale build or none at all (#5139 invariant 1).
   if [[ -n "$BUILD_VERSION" ]]; then
-    B=$(asc GET "/v1/apps/${APP_ID}/builds?filter%5Bversion%5D=${BUILD_VERSION}&sort=-uploadedDate&limit=1")
+    # /v1/apps/{id}/builds rejects filter[version] (PARAMETER_ERROR.ILLEGAL,
+    # observed 2026-12-04): the relationship endpoint cannot filter on the
+    # build number, so the poll below always saw "no build" and burned the
+    # whole MAX_WAIT. The builds collection does accept it.
+    B=$(asc GET "/v1/builds?filter%5Bapp%5D=${APP_ID}&filter%5Bversion%5D=${BUILD_VERSION}&sort=-uploadedDate&limit=1")
   else
     B=$(asc GET "/v1/apps/${APP_ID}/builds?sort=-uploadedDate&limit=1")
   fi
