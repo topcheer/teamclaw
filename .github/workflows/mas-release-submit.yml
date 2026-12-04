@@ -39,8 +39,14 @@ permissions:
 jobs:
   submit-mas:
     name: Build, sign and submit TeamClaw Desktop (MAS)
-    runs-on: macos-latest
-    timeout-minutes: 120
+    # macos-latest resolves to an arm64 hosted image whose pool is capacity
+    # constrained ("job was not acquired by Runner of type hosted even after
+    # multiple attempts", 2026-12-04). Build the SAME arm64 package from the large
+    # Intel pool instead: the Stage step cross-stages the runtime via TC_CPU and
+    # electron-builder targets --arm64 explicitly (native deps ship as prebuilt
+    # per-arch packages, so no cross compilation is involved).
+    runs-on: macos-15
+    timeout-minutes: 180
     env:
       APPLE_MAC_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12_B64 }}
       APPLE_MAC_INSTALLER_P12_PASSWORD: ${{ secrets.APPLE_MAC_INSTALLER_P12_PASSWORD }}
@@ -136,6 +142,8 @@ jobs:
           # App Store builds must not carry the optional darwin computer-use
           # driver (non-public AX symbols -> guideline 2.5.1, review 2026-12-02).
           TC_MAS: "1"
+          # Cross-stage the runtime for arm64 (the runner is Intel x64, see runs-on).
+          TC_CPU: arm64
         run: |
           node scripts/prepare-bundle.mjs
           printf '%s' "${APPLE_MAS_PROFILE_BASE64}" | base64 -d > build/embedded.provisionprofile
@@ -163,7 +171,7 @@ jobs:
           # mac platform, not its own platform config) - with mac.notarize
           # true (DMG lane) and APPLE_API_KEY_ID set job-wide, its
           # any-but-not-all env validation aborts after the 22-min sign.
-          npx electron-builder --mac mas -c.buildVersion="${MAS_BUILD_VERSION}" -c.mac.notarize=false
+          npx electron-builder --mac mas --arm64 -c.buildVersion="${MAS_BUILD_VERSION}" -c.mac.notarize=false
 
       # Packaging audit (App Review 2026-12-02): guideline 2.5.1 flagged
       # __AXUIElementCreateWithRemoteToken / __AXUIElementGetWindow from the
