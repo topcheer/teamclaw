@@ -128,6 +128,10 @@ jobs:
       - name: Stage runtime + decode profile
         shell: bash
         working-directory: desktop
+        env:
+          # App Store builds must not carry the optional darwin computer-use
+          # driver (non-public AX symbols -> guideline 2.5.1, review 2026-12-02).
+          TC_MAS: "1"
         run: |
           node scripts/prepare-bundle.mjs
           printf '%s' "${APPLE_MAS_PROFILE_BASE64}" | base64 -d > build/embedded.provisionprofile
@@ -156,6 +160,17 @@ jobs:
           # true (DMG lane) and APPLE_API_KEY_ID set job-wide, its
           # any-but-not-all env validation aborts after the 22-min sign.
           npx electron-builder --mac mas -c.buildVersion="${MAS_BUILD_VERSION}" -c.mac.notarize=false
+
+      # Packaging audit (App Review 2026-12-02): guideline 2.5.1 flagged
+      # __AXUIElementCreateWithRemoteToken / __AXUIElementGetWindow from the
+      # optional @trycua/cua-driver dylib because the MAS lane stages through
+      # prepare-bundle.mjs, which had no prune. The stager now prunes under
+      # TC_MAS=1; this gate proves it on the REAL bundle, so a packaging
+      # regression can never cost another review round trip.
+      - name: Audit packaged app for banned private-API symbols
+        shell: bash
+        working-directory: desktop
+        run: node scripts/mas-audit.mjs
 
       # #itsapp-verify: the afterPack hook does NOT run for the mas target
       # (verified locally + CI: --mac mas skips it, --mac dir runs it), so the

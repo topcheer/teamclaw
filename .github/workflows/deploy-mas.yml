@@ -126,6 +126,10 @@ jobs:
       - name: Stage runtime + decode profile
         shell: bash
         working-directory: desktop
+        env:
+          # App Store builds must not carry the optional darwin computer-use
+          # driver (non-public AX symbols -> guideline 2.5.1, review 2026-12-02).
+          TC_MAS: "1"
         run: |
           node scripts/prepare-bundle.mjs
           printf '%s' "${APPLE_MAS_PROFILE_BASE64}" | base64 -d > build/embedded.provisionprofile
@@ -155,6 +159,11 @@ jobs:
           # any-but-not-all env validation aborts after the 22-min sign.
           npx electron-builder --mac mas -c.buildVersion="${MAS_BUILD_VERSION}" -c.mac.notarize=false
           find dist -name "*.pkg" -maxdepth 2 -exec ls -l {} +
+
+      - name: Audit packaged app for banned private-API symbols
+        shell: bash
+        working-directory: desktop
+        run: node scripts/mas-audit.mjs
 
       - name: Locate package
         shell: bash
