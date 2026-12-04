@@ -154,12 +154,13 @@ fi
 echo "reviewSubmission: ${RS_ID}"
 
 # ---------- locate the appStoreVersion to submit ----------
-# A version that App Review rejected stays REJECTED until a new submission is
-# accepted, so a resubmission never matches PREPARE_FOR_SUBMISSION. Select the
-# version by number and accept both states.
+# A version that App Review rejected stays REJECTED, or DEVELOPER_REJECTED when
+# the developer pulled the submission, until a new submission is accepted, so a
+# resubmission never matches PREPARE_FOR_SUBMISSION. Select the version by
+# number and accept all three states.
 if [[ -n "$VERSION" ]]; then
   AV=$(asc GET "/v1/apps/${APP_ID}/appStoreVersions?filter%5Bplatform%5D=${PLATFORM}&filter%5BversionString%5D=${VERSION}")
-  AV_ID=$(echo "$AV" | jq -r '.data[] | select(.attributes.appStoreState=="PREPARE_FOR_SUBMISSION" or .attributes.appStoreState=="REJECTED") | .id' | head -1)
+  AV_ID=$(echo "$AV" | jq -r '.data[] | select(.attributes.appStoreState=="PREPARE_FOR_SUBMISSION" or .attributes.appStoreState=="REJECTED" or .attributes.appStoreState=="DEVELOPER_REJECTED") | .id' | head -1)
 else
   AV=$(asc GET "/v1/apps/${APP_ID}/appStoreVersions?filter%5BappStoreState%5D=PREPARE_FOR_SUBMISSION&filter%5Bplatform%5D=${PLATFORM}")
   AV_ID=$(echo "$AV" | jq -r '.data[0].id // empty')
@@ -174,6 +175,21 @@ if [[ -z "$AV_ID" ]]; then
     exit 0
   fi
   echo "::error::no PREPARE_FOR_SUBMISSION version and none in review: ${AV}" >&2; exit 1
+fi
+
+# ---------- point the version at the verified build ----------
+# A rejected/resubmitted version keeps the build that was selected when it was
+# last submitted (observed 2026-12-05: 0.1.4/MAC_OS sat on DEVELOPER_REJECTED
+# with the crashing build 20261204102057 still selected). Attaching the version
+# without re-pointing it would send THAT build to review again, so select the
+# build this script just validated before touching the submission.
+CUR_BUILD=$(asc GET "/v1/appStoreVersions/${AV_ID}/build" | jq -r '.data.id // empty' 2>/dev/null)
+if [[ "${CUR_BUILD}" != "${BUILD_ID}" ]]; then
+  echo "selecting build ${BUILD_VERSION} (${BUILD_ID}) on version ${VERSION} (was: ${CUR_BUILD:-none})"
+  SEL=$(asc PATCH "/v1/appStoreVersions/${AV_ID}" '{"data":{"type":"appStoreVersions","id":"'"${AV_ID}"'","relationships":{"build":{"data":{"type":"builds","id":"'"${BUILD_ID}"'"}}}}}')
+  echo "$SEL" | jq -e '.data.id' >/dev/null 2>&1 || { echo "::error::could not select build ${BUILD_VERSION} on version ${VERSION}: $(echo "$SEL" | head -c 400)" >&2; exit 1; }
+else
+  echo "version ${VERSION} already selects build ${BUILD_VERSION} (${BUILD_ID})"
 fi
 
 # ---------- attach + submit ----------
