@@ -24,6 +24,10 @@ on:
         description: "Tag or SHA to build from (defaults to the branch you dispatch on)"
         required: false
         default: ""
+      submit:
+        description: "Submit for App Review after upload (false = build + upload only)"
+        required: false
+        default: "true"
 
 concurrency:
   group: release-mas-${{ github.ref }}
@@ -227,7 +231,7 @@ jobs:
                 --key-path ~/private_keys/AuthKey_"${APPLE_API_KEY_ID}".p8
                 --key-id "${APPLE_API_KEY_ID}" --issuer "${APPLE_API_ISSUER_ID}"
                 --max-wait 40)
-          if [[ "true" != "true" ]]; then
+          if [[ "${{ inputs.submit }}" != "true" ]]; then
             ARGS+=(--no-submit)
           fi
           ./scripts/release/mas-submit-review.sh "${ARGS[@]}"
