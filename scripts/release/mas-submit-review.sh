@@ -144,7 +144,7 @@ done
 # ---------- open/attach the review submission ----------
 # A submission may already exist in PREPARE_FOR_SUBMISSION state (e.g. the
 # metadata round created one); reuse it, else create.
-RS=$(asc GET "/v1/reviewSubmissions?filter%5Bapp%5D=${APP_ID}&filter%5Bplatform%5D=${PLATFORM}&filter%5Bstate%5D=PREPARE_FOR_SUBMISSION")
+RS=$(asc GET "/v1/reviewSubmissions?filter%5Bapp%5D=${APP_ID}&filter%5Bplatform%5D=${PLATFORM}&filter%5Bstate%5D=READY_FOR_REVIEW")
 RS_ID=$(echo "$RS" | jq -r '.data[0].id // empty')
 if [[ -z "$RS_ID" ]]; then
   RS=$(asc POST /v1/reviewSubmissions '{"data":{"type":"reviewSubmissions","attributes":{"platform":"'"${PLATFORM}"'"},"relationships":{"app":{"data":{"type":"apps","id":"'"${APP_ID}"'"}}}}}')
@@ -154,8 +154,16 @@ fi
 echo "reviewSubmission: ${RS_ID}"
 
 # ---------- locate the appStoreVersion to submit ----------
-AV=$(asc GET "/v1/apps/${APP_ID}/appStoreVersions?filter%5BappStoreState%5D=PREPARE_FOR_SUBMISSION&filter%5Bplatform%5D=${PLATFORM}")
-AV_ID=$(echo "$AV" | jq -r '.data[0].id // empty')
+# A version that App Review rejected stays REJECTED until a new submission is
+# accepted, so a resubmission never matches PREPARE_FOR_SUBMISSION. Select the
+# version by number and accept both states.
+if [[ -n "$VERSION" ]]; then
+  AV=$(asc GET "/v1/apps/${APP_ID}/appStoreVersions?filter%5Bplatform%5D=${PLATFORM}&filter%5BversionString%5D=${VERSION}")
+  AV_ID=$(echo "$AV" | jq -r '.data[] | select(.attributes.appStoreState=="PREPARE_FOR_SUBMISSION" or .attributes.appStoreState=="REJECTED") | .id' | head -1)
+else
+  AV=$(asc GET "/v1/apps/${APP_ID}/appStoreVersions?filter%5BappStoreState%5D=PREPARE_FOR_SUBMISSION&filter%5Bplatform%5D=${PLATFORM}")
+  AV_ID=$(echo "$AV" | jq -r '.data[0].id // empty')
+fi
 if [[ -z "$AV_ID" ]]; then
   # A version already in review means nothing to submit - that is the EXPECTED
   # conflict class, not a defect. Emit a uniquely greppable line so acceptance
@@ -169,9 +177,29 @@ if [[ -z "$AV_ID" ]]; then
 fi
 
 # ---------- attach + submit ----------
-asc POST "/v1/reviewSubmissions/${RS_ID}/items" \
-  '{"data":{"type":"reviewSubmissionItems","attributes":{},"relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":"'"${AV_ID}"'"}}}}}' \
-  > /dev/null || true # already-attached items are not an error
+# Items are created through the reviewSubmissionItems collection (the
+# /reviewSubmissions/{id}/items path answers 405), and a version that is still
+# attached to an earlier submission has to be released by canceling that one
+# first (ITEM_PART_OF_ANOTHER_SUBMISSION).
+attach_item() {
+  asc POST /v1/reviewSubmissionItems \
+    '{"data":{"type":"reviewSubmissionItems","relationships":{"reviewSubmission":{"data":{"type":"reviewSubmissions","id":"'"${RS_ID}"'"}},"appStoreVersion":{"data":{"type":"appStoreVersions","id":"'"${AV_ID}"'"}}}}}'
+}
+ATTACH=$(attach_item) || true
+if echo "$ATTACH" | jq -e '.errors[]? | select(.code=="STATE_ERROR.ENTITY_STATE_INVALID")' >/dev/null 2>&1; then
+  OTHER=$(echo "$ATTACH" | grep -oE 'another reviewSubmission with id [0-9a-fA-F-]{36}' | awk '{print $NF}')
+  if [[ -n "${OTHER}" && "${OTHER}" != "${RS_ID}" ]]; then
+    echo "version held by stale submission ${OTHER}: canceling it"
+    asc PATCH "/v1/reviewSubmissions/${OTHER}" '{"data":{"type":"reviewSubmissions","id":"'"${OTHER}"'","attributes":{"canceled":true}}}' > /dev/null || true
+    for _ in $(seq 1 20); do
+      OST=$(asc GET "/v1/reviewSubmissions/${OTHER}" | jq -r '.data.attributes.state // empty')
+      [[ "${OST}" == "CANCELED" || "${OST}" == "COMPLETE" ]] && break
+      sleep 10
+    done
+    ATTACH=$(attach_item) || true
+  fi
+fi
+echo "$ATTACH" | jq -e '.data.id' >/dev/null 2>&1 || echo "::warning::item attach returned: $(echo "$ATTACH" | head -c 300)" >&2
 RES=$(asc PATCH "/v1/reviewSubmissions/${RS_ID}" '{"data":{"type":"reviewSubmissions","id":"'"${RS_ID}"'","attributes":{"submitted":true}}}')
 ST=$(echo "$RES" | jq -r '.data.attributes.state // empty')
 case "$ST" in
