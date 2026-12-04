@@ -78,11 +78,13 @@ asc() { # asc METHOD PATH [JSON_BODY]
   # DER bytes must NEVER pass through a shell variable - command substitution
   # strips NUL/newline bytes. Pipe openssl -> der_to_raw -> b64url.
   jwt="${sig_input}.$(printf '%s' "$sig_input" | openssl dgst -sha256 -sign "$KEY_PATH" -binary | der_to_raw | b64url)"
+  # --retry: network drops / 5xx / 429 get up to 3 retries (curl only retries
+  # transient classes, never plain 4xx; every ASC call here is idempotent).
   if [[ -n "$body" ]]; then
-    resp=$(curl -sS --max-time 60 -w '\n__HTTP__%{http_code}' -X "$method" "$API_BASE$path" \
+    resp=$(curl -sS --max-time 60 --retry 3 --retry-delay 2 --retry-max-time 30 -w '\n__HTTP__%{http_code}' -X "$method" "$API_BASE$path" \
       -H "Authorization: Bearer $jwt" -H "Content-Type: application/json" -d "$body")
   else
-    resp=$(curl -sS --max-time 60 -w '\n__HTTP__%{http_code}' "$API_BASE$path" -H "Authorization: Bearer $jwt")
+    resp=$(curl -sS --max-time 60 --retry 3 --retry-delay 2 --retry-max-time 30 -w '\n__HTTP__%{http_code}' "$API_BASE$path" -H "Authorization: Bearer $jwt")
   fi
   http_code="${resp##*__HTTP__}"
   resp="${resp%__HTTP__*}"
