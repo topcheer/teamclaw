@@ -86,6 +86,43 @@ if (existsSync(plist)) {
   if (enc !== "false") failures.push(`ITSAppUsesNonExemptEncryption is '${enc}', expected 'false'`);
 }
 
+// 4) Sandbox shape of the signed bundle. The Electron helpers are children of
+// the sandboxed main app: they must inherit its sandbox. A helper signed with
+// its own standalone App Sandbox profile dies in libsecinit (kernel:
+// "forbidden-sandbox-reinit") before main() runs, the GPU process exits with
+// code 5 three times and the browser aborts - App Review 2.4.5(viii) on every
+// build up to 20261204205802. Verified on-device 2026-12-05: re-signing the
+// helpers with app-sandbox+inherit is the only change needed for them to run.
+const entitlementsOf = (bundle) => {
+  try {
+    return execFileSync("codesign", ["-d", "--entitlements", ":-", bundle], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null; // unsigned or unreadable: nothing to assert here
+  }
+};
+const has = (xml, key) => xml.includes(`<key>${key}</key>`);
+const mainEnt = entitlementsOf(app);
+if (mainEnt === null) {
+  console.log("[mas-audit] note: bundle is unsigned, skipping sandbox-entitlement checks");
+} else {
+  if (!has(mainEnt, "com.apple.security.app-sandbox")) failures.push("main app is missing com.apple.security.app-sandbox");
+  const frameworks = path.join(app, "Contents", "Frameworks");
+  const helpers = existsSync(frameworks) ? readdirSync(frameworks).filter((n) => /Helper/.test(n) && n.endsWith(".app")) : [];
+  if (helpers.length === 0) failures.push("no Electron helper bundles found under Contents/Frameworks");
+  for (const name of helpers) {
+    const xml = entitlementsOf(path.join(frameworks, name));
+    if (xml === null) { failures.push(`helper is unsigned: ${name}`); continue; }
+    if (!has(xml, "com.apple.security.app-sandbox")) failures.push(`helper missing app-sandbox: ${name}`);
+    if (!has(xml, "com.apple.security.inherit")) failures.push(`helper missing com.apple.security.inherit (will die in sandbox init): ${name}`);
+    for (const own of ["com.apple.security.application-groups", "com.apple.security.network.client", "com.apple.security.network.server"]) {
+      if (has(xml, own)) failures.push(`helper carries a standalone entitlement (${own}) instead of inheriting: ${name}`);
+    }
+  }
+}
+
 const size = (() => {
   try { return statSync(app).size; } catch { return 0; }
 })();

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Entitlements for the Electron helper processes (GPU / Renderer / Plugin /
+     utility) inside the Mac App Store bundle. These processes are spawned by
+     the already-sandboxed main app and therefore inherit its sandbox profile
+     at exec. They MUST use com.apple.security.inherit: giving a child process
+     its own standalone App Sandbox profile makes libsecinit try to apply a
+     second profile to an already-sandboxed process, which the kernel refuses
+     ("Sandbox: ... deny(1) forbidden-sandbox-reinit") and the helper dies with
+     SIGTRAP in _libsecinit_appsandbox before main() runs. The browser process
+     then logs "GPU process exited unexpectedly: exit_code=5" x3 and aborts with
+     "GPU process isn't usable. Goodbye." - this was App Review's 2.4.5(viii)
+     "app does not run" on every MAS build up to 20261204205802.
+
+     Inheriting the parent's sandbox also gives the helpers the main app's
+     container and app-group access, so they need no entitlements of their own.
+     Same set as @electron/osx-sign's default.mas.child.plist. -->
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.inherit</key>
+	<true/>
+</dict>
+</plist>
