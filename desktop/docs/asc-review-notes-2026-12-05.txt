@@ -1,0 +1,63 @@
+Root cause and fix for "app does not run" on the Mac App Store build
+(replaces the app-group hypothesis of 2026-12-04; response notes for
+builds 20261204102057 / 20261204205802 were wrong about the cause).
+
+App Review finding
+  Guideline 2.4.5(viii) - app does not run on macOS 27.2.1.
+
+What actually happened (reproduced on macOS 27.2.1 with the TestFlight
+builds 20261204102057 and 20261204205802, App Store signature, installed
+through TestFlight):
+
+  main process : GPU process exited unexpectedly: exit_code=5   (x3)
+                 GPU process isn't usable. Goodbye.
+  every helper : SIGTRAP in _libsecinit_appsandbox.cold.9,
+                asi SYSCALL_SET_USERLAND_PROFILE, before main() runs
+  kernel       : Sandbox: TeamClaw Desktop Helper(pid) deny(1)
+                forbidden-sandbox-reinit
+
+Cause
+  desktop/package.json pointed electron-builder's `entitlementsInherit` at
+  the same file as the main app (build/entitlements.mas.plist). All four
+  Electron helpers were therefore signed with a standalone App Sandbox
+  profile of their own. A helper is a child of the already-sandboxed main
+  process and inherits that sandbox at exec; when libsecinit then tries to
+  apply the helper's own profile the kernel refuses ("forbidden-sandbox-reinit")
+  and the helper dies before main() runs. The app group entitlement added in
+  7ef58a3 did not cause and could not fix this: build 20261204102057 crashes
+  with the identical signature.
+
+Fix
+  - build/entitlements.mas.inherit.plist: com.apple.security.app-sandbox +
+    com.apple.security.inherit (the same set as @electron/osx-sign's
+    default.mas.child.plist). Inheriting the parent's sandbox also gives the
+    helpers the main app's container and app-group access.
+  - package.json: `entitlementsInherit` -> build/entitlements.mas.inherit.plist
+  - scripts/mas-audit.mjs: the packaging audit now fails the build when a
+    helper lacks com.apple.security.inherit or carries a standalone
+    entitlement (application-groups / network.*), so this cannot ship again.
+
+Verification on macOS 27.2.1 (2026-12-05)
+  Re-signing only the four helpers of a bundle built from the same commit
+  with app-sandbox+inherit is the only change needed: main + 3 helpers stay
+  alive, every helper's "AppSandbox request" succeeds, zero
+  forbidden-sandbox-reinit denials, zero new crash reports, zero "GPU
+  process" errors. The same bundle signed the old way reproduces the crash
+  within 2 seconds on every helper.
+
+Reviewer path (unchanged from the 2026-12-04 notes)
+  1. Launch the app - the "Let's get started" wizard opens.
+  2. Team -> keep the default -> Next.
+  3. Run mode -> "Connect to an existing controller".
+  4. URL -> http://127.0.0.1:9527 -> Connect. The main window opens with the
+     team board, task board and controller tabs, plus the Diagnostics button.
+
+Diagnostics
+  Startup diagnostics are written to ~/Library/Application Support/
+  teamclaw-desktop/ and the in-app Diagnostics button copies them to the
+  clipboard. Crash reports for the helpers land in
+  ~/Library/Logs/DiagnosticReports (including its Retired/ subfolder).
+
+Guideline 2.5.1 (non-public API symbols) is unchanged: the stager prunes
+every cua-driver-darwin-* directory from App Store builds and
+scripts/mas-audit.mjs fails the build on either symbol or any such path.
