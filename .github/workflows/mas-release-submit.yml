@@ -245,7 +245,7 @@ jobs:
                 --build "${MAS_BUILD_VERSION}" --platform MAC_OS
                 --key-path ~/private_keys/AuthKey_"${APPLE_API_KEY_ID}".p8
                 --key-id "${APPLE_API_KEY_ID}" --issuer "${APPLE_API_ISSUER_ID}"
-                --max-wait 40)
+                --max-wait 40 --beta-group 8cada445-2b19-4d37-84d3-eb58d47c4b73)
           if [[ "${{ inputs.submit }}" != "true" ]]; then
             ARGS+=(--no-submit)
           fi

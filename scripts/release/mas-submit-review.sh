@@ -11,14 +11,20 @@
 # Usage:
 #   mas-submit-review.sh --bundle-id gg.ai.ggcode --version 1.0.0 \
 #     --platform MAC_OS --key-path ~/private_keys/AuthKey_X.p8 \
-#     --key-id X --issuer Y [--max-wait 40] [--no-submit]
+#     --key-id X --issuer Y [--max-wait 40] [--no-submit] [--beta-group ID]
 #
+# --beta-group: once the build is VALID, add it to that TestFlight group
+# (POST betaGroups/ID/relationships/builds). Without this a freshly
+# uploaded build stays internalBuildState=READY_FOR_BETA_TESTING and never
+# shows up in TestFlight for install (2026-12-05: build 20261204205802 sat
+# invisible for 5h until it was added by hand). Idempotent; runs even with
+# --no-submit so the rehearsal distributes too.
 # Env: none beyond the flags. Requires jq and openssl (present on GH
 # macos runners).
 
 set -euo pipefail
 
-BUNDLE_ID="" VERSION="" BUILD_VERSION="" APP_ID_ARG="" PLATFORM="MAC_OS" KEY_PATH="" KEY_ID="" ISSUER=""
+BUNDLE_ID="" VERSION="" BUILD_VERSION="" APP_ID_ARG="" PLATFORM="MAC_OS" KEY_PATH="" KEY_ID="" ISSUER="" BETA_GROUP=""
 MAX_WAIT=40 NO_SUBMIT=0 API_BASE="https://api.appstoreconnect.apple.com"
 
 while [[ $# -gt 0 ]]; do
@@ -32,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --max-wait) MAX_WAIT="$2"; shift 2;;
     --build) BUILD_VERSION="$2"; shift 2;;
     --app-id) APP_ID_ARG="$2"; shift 2;;
+    --beta-group) BETA_GROUP="$2"; shift 2;;
     --no-submit) NO_SUBMIT=1; shift;;
     *) echo "unknown flag: $1" >&2; exit 2;;
   esac
@@ -141,6 +148,22 @@ for i in $(seq 1 "$((MAX_WAIT*2))"); do
   sleep 30
 done
 [[ "$STATE" == "VALID" ]] || { echo "::error::build not VALID after ${MAX_WAIT} min (last=${STATE:-none})" >&2; exit 1; }
+
+# ---------- distribute to TestFlight (internal group) ----------
+# A VALID build is NOT installable from TestFlight until it belongs to a
+# beta group: buildBetaDetail.internalBuildState stays
+# READY_FOR_BETA_TESTING (vs IN_BETA_TESTING) and the TestFlight app never
+# lists it. Re-adding an already-assigned build answers 400/409 - fine.
+if [[ -n "$BETA_GROUP" ]]; then
+  BG=$(asc POST "/v1/betaGroups/${BETA_GROUP}/relationships/builds" '{"data":[{"type":"builds","id":"'"${BUILD_ID}"'"}]}')
+  BG_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 0)
+  BBS=$(asc GET "/v1/builds/${BUILD_ID}/buildBetaDetail")
+  IBS=$(echo "$BBS" | jq -r '.data.attributes.internalBuildState // empty' 2>/dev/null)
+  case "$IBS" in
+    IN_BETA_TESTING) echo "build ${BUILD_ID} distributed to TestFlight group ${BETA_GROUP} (internalBuildState=${IBS})";;
+    *) echo "::warning::beta group ${BETA_GROUP} add -> HTTP ${BG_CODE}, internalBuildState=${IBS:-unknown}; add the build in App Store Connect if TestFlight does not list it" >&2;;
+  esac
+fi
 [[ "$NO_SUBMIT" == "1" ]] && { echo "--no-submit: stopping after processing poll"; exit 0; }
 
 # ---------- open/attach the review submission ----------
