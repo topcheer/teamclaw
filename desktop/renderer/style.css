@@ -526,7 +526,10 @@ button, input, textarea { font: inherit; }
   padding: 18px;
   border-radius: 20px;
   border: 1px solid var(--border);
-  background: linear-gradient(180deg, #fff, var(--surface-2));
+  /* Theme-driven: a hardcoded #fff start renders as white-on-white text in
+     the night theme (the gradient ran #fff -> dark --surface-2). --panel is
+     near-white by day and dark at night. */
+  background: linear-gradient(180deg, var(--panel), var(--surface-2));
 }
 .bootstrap-card-head {
   display: flex;
@@ -544,7 +547,7 @@ button, input, textarea { font: inherit; }
   font-weight: 700;
 }
 .bootstrap-actions .btn:not(.btn-primary) {
-  background: #fff;
+  background: var(--panel); /* was #fff: unreadable light-on-light in night theme */
   color: var(--text);
   border-color: var(--neutral-border);
 }
@@ -616,7 +619,7 @@ button, input, textarea { font: inherit; }
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel); /* was #fff: wizard model inputs / textareas went white-on-white at night */
   color: var(--text);
   outline: none;
 }
@@ -635,7 +638,7 @@ textarea { padding: 14px 16px; min-height: 188px; resize: vertical; line-height:
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel); /* was #fff: option cards were unreadable at night */
 }
 .clarification-option input { margin-top: 3px; }
 .clarification-option-copy { display: flex; flex-direction: column; gap: 3px; color: var(--text-soft); }
