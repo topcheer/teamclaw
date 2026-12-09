@@ -26,6 +26,9 @@ E2E_TIMEOUT="${TEAMCLAW_E2E_TIMEOUT:-900}"
 BASE_URL="http://localhost:${PORT}"
 CONTROLLER_NAME="tc-s4-controller"
 
+# Shared-workstation process hygiene: never kill by port scan or name pattern.
+source "${SCRIPT_DIR}/lib/kill-safety.sh"
+
 if [ -n "${OPENCLAW_PLATFORM:-}" ]; then
   OPENCLAW_PLATFORM="${OPENCLAW_PLATFORM}"
 elif [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
@@ -91,18 +94,10 @@ cleanup() {
   # Remove persisted team state so subsequent runs start fresh
   rm -f "${CONFIG_DIR}/plugins/teamclaw/"*-team-state.json 2>/dev/null || true
 
-  # Kill any stray openclaw processes on the controller port
-  # (left behind by S1/S2 local test runs — process provisioner creates
-  # detached gateway processes that survive parent exit).
-  # Only target openclaw processes to avoid killing Docker daemon.
-  if command -v lsof &>/dev/null; then
-    for pid in $(lsof -ti :"${PORT}" 2>/dev/null); do
-      cmd=$(ps -p "$pid" -o command= 2>/dev/null || echo "")
-      case "$cmd" in
-        *openclaw*) kill -9 "$pid" 2>/dev/null || true ;;
-      esac
-    done
-  fi
+  # Only our own stale harness processes (teamclaw test temp roots). Never kill by
+  # port or name pattern on this shared workstation, and never touch someone else's
+  # process that happens to hold the controller port.
+  sweep_teamclaw_test_strays
 
   exit $exit_code
 }
@@ -169,18 +164,11 @@ rm -f "${CONFIG_DIR}/plugins/teamclaw/"*-team-state.json 2>/dev/null || true
 # requirements have already been processed (causes NO_REPLY)
 rm -f "${CONFIG_DIR}/agents/main/sessions/"*.jsonl 2>/dev/null || true
 
-# Kill any stray openclaw processes on the controller port
-# (left behind by S1/S2 process provisioner — they bind to 0.0.0.0:9527
-# even after the parent openclaw process exits, because detached:true).
-# Only target openclaw processes to avoid killing Docker daemon.
-if command -v lsof &>/dev/null; then
-  for pid in $(lsof -ti :"${PORT}" 2>/dev/null); do
-    cmd=$(ps -p "$pid" -o command= 2>/dev/null || echo "")
-    case "$cmd" in
-      *openclaw*) kill -9 "$pid" 2>/dev/null || true ;;
-    esac
-  done
-fi
+# Free the controller port of OUR stale harness processes only (left behind by the
+# S1/S2 process provisioner — detached gateways bind to 0.0.0.0:${PORT} and survive
+# parent exit). A port owned by anyone else is a hard stop, never a kill.
+sweep_teamclaw_test_strays
+require_port_free "${PORT}" "export CONTROLLER_PORT=9531 (pick a free port) and rerun" || exit 1
 
 docker_compose up -d
 
