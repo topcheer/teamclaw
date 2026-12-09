@@ -99,8 +99,10 @@ fi
 # user's desktop app, another agent's controller) is a hard stop, never a kill.
 kill_s2_processes
 sleep 1
-if lsof -i ":${PORT}" -sTCP:LISTEN 2>/dev/null | grep -q .; then
-  OWNER_PID="$(lsof -ti :"${PORT}" -sTCP:LISTEN 2>/dev/null | head -1)"
+# -a ANDs lsof's selectors. Without it they are ORed (and `-ti` even parses as a
+# bare `-i`), which is how a port "check" can end up listing every listener on the host.
+OWNER_PID="$(lsof -a -nP -iTCP:"${PORT}" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+if [ -n "$OWNER_PID" ]; then
   echo -e "${RED}ERROR: Port ${PORT} is owned by another process (PID ${OWNER_PID}) - refusing to touch it.${NC}"
   echo -e "${YELLOW}Tip: export TEAMCLAW_TEST_PORT=9531 (pick a free port) and rerun${NC}"
   exit 1
