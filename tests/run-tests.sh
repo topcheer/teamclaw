@@ -3,6 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Shared-workstation process hygiene: never kill by port scan or name pattern.
+source "${SCRIPT_DIR}/lib/kill-safety.sh"
 COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.test.yml"
 IMAGE_NAME="registry.iot2.win/openclaw:teamclaw-test"
 SKIP_BUILD=false
@@ -234,14 +237,9 @@ cleanup() {
       echo "  compose override preserved at: ${COMPOSE_OVERRIDE_FILE}"
     fi
   fi
-  if command -v lsof &>/dev/null; then
-    for pid in $(lsof -i :"${HOST_CONTROLLER_PORT}" -t 2>/dev/null); do
-      cmd=$(ps -p "$pid" -o command= 2>/dev/null || echo "")
-      case "$cmd" in
-        *openclaw*) kill -9 "$pid" 2>/dev/null || true ;;
-      esac
-    done
-  fi
+  # Only our own stale harness processes (teamclaw test temp roots); never kill by
+  # port or name pattern on this shared workstation.
+  sweep_teamclaw_test_strays
   exit $exit_code
 }
 
@@ -292,16 +290,10 @@ echo ""
 echo -e "${BOLD}[3/5]${NC} Starting distributed Docker cluster (1 controller + 3 external workers)..."
 prepare_distributed_configs
 docker_compose --progress=quiet down -v 2>/dev/null || true
-if command -v lsof &>/dev/null; then
-  for pid in $(lsof -i :"${HOST_CONTROLLER_PORT}" -t 2>/dev/null); do
-    cmd=$(ps -p "$pid" -o command= 2>/dev/null || echo "")
-    case "$cmd" in
-      *openclaw*) kill "$pid" 2>/dev/null || true ;;
-      *) echo -e "  ${YELLOW}WARNING: Port ${HOST_CONTROLLER_PORT} occupied by non-openclaw process PID ${pid}; skipping${NC}" ;;
-    esac
-  done
-  sleep 1
-fi
+# Free the host controller port of OUR stale harness processes only. A port owned by
+# anyone else (the user's app, another agent's controller) is a hard stop, never a kill.
+sweep_teamclaw_test_strays
+require_port_free "${HOST_CONTROLLER_PORT}" "export CONTROLLER_PORT=9531 (pick a free port) and rerun" || exit 1
 OPENCLAW_IMAGE="$IMAGE_NAME" docker_compose up -d
 
 echo ""
